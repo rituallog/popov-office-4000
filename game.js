@@ -19,12 +19,56 @@ const INCIDENT_DURATION=21;
 const eventsFresh=()=>({age:0,next:16,id:-1,due:0,previous:-1,mult:1,boost:0,seen:0});
 function eventsFor(s){return s.events&&Number.isFinite(s.events.age)?s.events:(s.events=eventsFresh())}
 function eventChoice(s,k){const e=eventsFor(s), item=INCIDENTS[e.id],o=item?.options[k];if(!o||e.age>=e.due||s.cash+o[2]<0)return null;
- s.cash+=o[2];if(o[2]>0)s.total+=o[2];if(o[4]){e.mult=o[3];e.boost=e.age+o[4]}e.id=-1;e.next=e.age+22+(e.seen%4)*4;return o;
+ s.cash+=o[2];ledger(s,item.title,o[2]);if(o[2]>0)s.total+=o[2];if(o[4]){e.mult=o[3];e.boost=e.age+o[4]}e.id=-1;e.next=e.age+22+(e.seen%4)*4;return o;
 }
 function eventStep(s,dt,rng=Math.random){const e=eventsFor(s);e.age+=Math.min(.4,Math.max(0,dt));
  if(e.id>=0&&e.age>=e.due){const miss=INCIDENTS[e.id].miss;e.id=-1;e.next=e.age+20;return {miss}}
  if(e.id<0&&e.age>=e.next){const a=INCIDENTS.map((_,i)=>i).filter(i=>i!==e.previous);e.id=a[Math.min(a.length-1,Math.floor(rng()*a.length))];e.previous=e.id;e.due=e.age+INCIDENT_DURATION;e.seen++;return {incident:INCIDENTS[e.id]}}
  return null;
+}
+const CAR_SIZE=1.55,GAP=2.19;
+const LANES=[
+ {axis:'x',sign:1,fixed:13.05,start:-12,end:32,in:17.65,out:21.75,group:0,pace:2.9},
+ {axis:'x',sign:-1,fixed:14.72,start:-32,end:12,in:-21.65,out:-18.18,group:0,pace:2.8},
+ {axis:'y',sign:1,fixed:18.83,start:-10,end:24,in:12.48,out:15.58,group:1,pace:2.45},
+ {axis:'y',sign:-1,fixed:20.55,start:-24,end:10,in:-15.61,out:-12.50,group:1,pace:2.40},
+];
+function newTraffic(){return {phase:0,age:0,amber:false,time:0,id:0,lanes:LANES.map((l,i)=>({cars:[],next:i*.64}))}}
+function hitCross(l,c){return c.u+CAR_SIZE>l.in-.02&&c.u<l.out+.08}
+function trafficStep(st,dt){
+ dt=Math.max(0,Math.min(dt,.10));st.time+=dt;st.age+=dt;
+ if(!st.amber&&st.age>(st.phase===0?10:7.8)){st.amber=true;st.age=0}
+ if(st.amber&&st.age>.7&&!st.lanes.some((v,i)=>LANES[i].group===st.phase&&v.cars.some(c=>hitCross(LANES[i],c)))){
+  st.phase=1-st.phase;st.amber=false;st.age=0;
+ }
+ for(let i=0;i<LANES.length;i++){
+  const l=LANES[i],lane=st.lanes[i],cars=lane.cars;
+  if(st.time>=lane.next){
+   const tail=cars[cars.length-1];
+   if(!tail||tail.u-l.start>GAP+.42){
+    const id=++st.id;
+    cars.push({u:l.start,speed:l.pace*.71,id,tint:(id*7+i)%6,max:l.pace+((id*13)%7-3)*.10});
+    lane.next=st.time+2.55+((id*5)%9)*.26+(l.group===1?.4:0)
+   }else lane.next=st.time+.38;
+  }
+  for(let j=0;j<cars.length;j++){
+   const c=cars[j],head=cars[j-1];let stop=head?head.u-GAP:Infinity;
+   // Cars already across the stop line clear the intersection before the phases change.
+   const before=c.u+CAR_SIZE<=l.in-.018;
+   if(before&&(st.phase!==l.group||st.amber))stop=Math.min(stop,l.in-CAR_SIZE-.13);
+   const max=Math.min(c.max,Math.sqrt(Math.max(0,6.1*(stop-c.u))));
+   c.speed+=Math.max(-8.8*dt,Math.min(3.2*dt,max-c.speed));
+   const u=Math.max(c.u,Math.min(c.u+c.speed*dt,stop));
+   if(u-c.u<c.speed*dt-.001)c.speed=Math.max(0,(u-c.u)/Math.max(dt,.001));c.u=u;
+  }
+  if(cars[0]?.u>l.end)cars.shift()
+ }
+}
+function trafficCars(st){
+ return st.lanes.flatMap((lane,i)=>{const l=LANES[i];return lane.cars.map(c=>{
+  const u=l.sign>0?c.u:-c.u-CAR_SIZE;return {x:l.axis==='x'?u:l.fixed,y:l.axis==='x'?l.fixed:u,
+   w:l.axis==='x'?CAR_SIZE:.59,h:l.axis==='x'?.59:CAR_SIZE,axis:l.axis,sign:l.sign,tint:c.tint,speed:c.speed,id:c.id}
+ })})
 }
 const OBSTACLES=[
  [.51,.43,.58,.73],[1.23,.46,.58,.73],[2.20,.88,.40,.40],[.42,3.56,1.05,.34],[5.23,.41,1.8,.94],
@@ -85,17 +129,30 @@ function patrolStep(s,dt,rng=Math.random){
  const phase=patrolPhase(s);
  if(phase!==null&&phase>=0&&p.visited!==p.next){
   const balance=Math.round(s.cash*100),fine=Math.round(balance*.90);
-  s.cash=(balance-fine)/100;p.visited=p.next;p.last={amount:fine/100,before:balance/100};
+  s.cash=(balance-fine)/100;ledger(s,'Машина контроля · 90%',-fine/100);p.visited=p.next;p.last={amount:fine/100,before:balance/100};
   return p.last
  }
  if(phase===null&&p.age>p.next+7)p.next=p.age+65+Math.round(rng()*33);
  return null
 }
+const SHOP=[
+ {key:'coffee',title:'Кофе-станция',cost:2900,n:1,desc:'+15% к выручке всех работающих отделов.'},
+ {key:'contract',title:'Экспресс-договор',cost:3800,n:2,desc:'+20% к деньгам за срочные заказы.'},
+ {key:'router',title:'Быстрый роутер',cost:4600,n:3,desc:'Следующий заказ через 9 секунд вместо 12.'}
+];
+const owned=(s,id)=>s.shop?.[id]===true;
+function ledger(s,label,delta){if(!Array.isArray(s.ledger))s.ledger=[];s.ledger.unshift({label,delta});s.ledger.length=Math.min(s.ledger.length,12)}
+function buy(s,key){
+ const p=SHOP.find(v=>v.key===key);if(!p||owned(s,key)||count(s)<p.n||s.cash<p.cost)return false;
+ (s.shop??={})[key]=true;s.cash-=p.cost;ledger(s,'Магазин · '+p.title,-p.cost);return true
+}
+function jobReward(s,i){const q=s.rooms[i],r=ROOM[i];const base=q.level?r.reward+210*(q.level-1):Math.floor(r.reward*.61);return Math.round(base*(owned(s,'contract')?1.20:1))}
+const jobCooldown=s=>owned(s,'router')?9000:12000;
 const PAY_PERIOD=10,BONUS=4000,FINE=4000,SAVE='popov-4000-v1',MAX_LEVEL=4;
-const fresh=(now=Date.now())=>({cash:4600,total:0,bill:0,receipt:null,debt:FINE,rooms:ROOM.map(()=>({level:0,ready:0})),seen:false,won:false,stamped:now,sound:false,events:eventsFresh(),patrol:patrolFresh()});
+const fresh=(now=Date.now())=>({cash:4600,total:0,bill:0,receipt:null,debt:FINE,rooms:ROOM.map(()=>({level:0,ready:0})),seen:false,won:false,stamped:now,sound:false,events:eventsFresh(),patrol:patrolFresh(),shop:{},ledger:[],learn:{moved:false,paid:false,store:false,cash:false,hidden:false}});
 const count=s=>s.rooms.reduce((n,r)=>n+Number(r.level>0),0);
 const roomRate=(i,l)=>l?ROOM[i].rate*.50*(1+.72*(l-1)):0;
-const baseRate=s=>s.rooms.reduce((n,r,i)=>n+roomRate(i,r.level),0);
+const baseRate=s=>s.rooms.reduce((n,r,i)=>n+roomRate(i,r.level),0)*(owned(s,'coffee')?1.15:1);
 const rate=s=>{const e=eventsFor(s);return baseRate(s)*(e.age<e.boost?e.mult:1)};
 const price=l=>[0,1900,3400,5700][l]??Infinity;
 function tick(s,secs,offline=false){
@@ -105,28 +162,30 @@ function tick(s,secs,offline=false){
  if(s.bill<PAY_PERIOD)return null;
  const n=Math.floor(s.bill/PAY_PERIOD);s.bill-=PAY_PERIOD*n;
  const e=eventsFor(s),m=e.age<e.boost?e.mult:1;
- const sources=s.rooms.flatMap((r,i)=>r.level?[{i,amount:Math.round(roomRate(i,r.level)*m*PAY_PERIOD*n)}]:[]);
+ const sources=s.rooms.flatMap((r,i)=>r.level?[{i,amount:Math.round(roomRate(i,r.level)*m*PAY_PERIOD*n*(owned(s,'coffee')?1.15:1))}]:[]);
  const amount=sources.reduce((sum,r)=>sum+r.amount,0);s.cash+=amount;s.total+=amount;
- s.receipt={amount,sources};return s.receipt
+ ledger(s,'Выручка · '+sources.map(x=>ROOM[x.i].tag).join(', '),amount);s.receipt={amount,sources};return s.receipt
 }
 const TAU=Math.PI*2;
 const wrapAngle=a=>Math.atan2(Math.sin(a),Math.cos(a));
 const dirAngle=(dx,dy)=>Math.atan2(29*(dx-dy),14*(dx+dy));
 function turnAngle(a,b,dt){return a+wrapAngle(b-a)*(1-Math.exp(-dt*17))}
 function act(s,action,i,now=Date.now()){
- const q=s.rooms[i],r=ROOM[i]; if(action==='fine'){if(!s.debt||s.cash<s.debt)return false;s.cash-=s.debt;s.debt=0;return true} if(!q||!r)return false;
- if(action==='bonus'){if(q.level||s.cash<BONUS)return false;s.cash-=BONUS;q.level=1;return true}
- if(action==='upgrade'){const p=price(q.level);if(!q.level||q.level>=MAX_LEVEL||s.cash<p)return false;s.cash-=p;q.level++;return true}
- if(action==='job'){if(now<q.ready)return false;q.ready=now+12000;const money=q.level?r.reward+210*(q.level-1):Math.floor(r.reward*.61);s.cash+=money;s.total+=money;return money}
+ const q=s.rooms[i],r=ROOM[i]; if(action==='fine'){if(!s.debt||s.cash<s.debt)return false;ledger(s,'Сюжетный штраф',-s.debt);s.cash-=s.debt;s.debt=0;return true} if(!q||!r)return false;
+ if(action==='bonus'){if(q.level||s.cash<BONUS)return false;s.cash-=BONUS;q.level=1;ledger(s,'Премия · '+r.tag,-BONUS);return true}
+ if(action==='upgrade'){const p=price(q.level);if(!q.level||q.level>=MAX_LEVEL||s.cash<p)return false;s.cash-=p;q.level++;ledger(s,'Улучшение · '+r.tag,-p);return true}
+ if(action==='job'){if(now<q.ready)return false;q.ready=now+jobCooldown(s);const money=jobReward(s,i);s.cash+=money;s.total+=money;ledger(s,'Заказ · '+r.tag,money);return money}
  return false
 }
-if(typeof module!=='undefined')module.exports={ROOM,fresh,count,rate,price,tick,act,INCIDENTS,eventStep,eventChoice,wrapAngle,dirAngle,turnAngle,walkable,walkLine,findPath,spots,patrolStep,patrolPhase};
+if(typeof module!=='undefined')module.exports={ROOM,fresh,count,rate,price,tick,act,INCIDENTS,eventStep,eventChoice,wrapAngle,dirAngle,turnAngle,walkable,walkLine,findPath,spots,patrolStep,patrolPhase,newTraffic,trafficStep,trafficCars,SHOP,buy,jobReward,jobCooldown};
 if(typeof document!=='undefined')(()=>{
 const $=id=>document.getElementById(id), cvs=$('office'), g=cvs.getContext('2d'),fc=$('film'),fg=fc.getContext('2d');
+const streetTraffic=newTraffic();for(let i=0;i<130;i++)trafficStep(streetTraffic,.055);
 const num=new Intl.NumberFormat('ru-RU'),rub=n=>num.format(Math.floor(n))+' ₽',cents=n=>new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(n)+' ₽';
-let s=fresh(), eventHidden=false, sel=0, hint='', toastUntil=0, cur=0, sceneStart=0, filmOpen=false, audio, redraw=0, message='Нина: «4 000 ₽ за самокат. А если за ту же сумму запустить отдел?»', clock=Date.now(), saveAt=0, last=performance.now(), nowVisual=last, targets=[], dots=[], pop=[], ended=false;
+let s=fresh(), activeScreen='office', sel=0, hint='', toastUntil=0, cur=0, sceneStart=0, filmOpen=false, audio, redraw=0, message='Нина: «4 000 ₽ за самокат. А если за ту же сумму запустить отдел?»', clock=Date.now(), saveAt=0, last=performance.now(), nowVisual=last, targets=[], dots=[], pop=[], ended=false;
 try{const p=JSON.parse(localStorage.getItem(SAVE));if(p&&Array.isArray(p.rooms)&&p.rooms.length===6&&Number.isFinite(p.cash)&&p.cash>=0)s=p}catch{}
 s.stamped=clock;
+s.learn??={moved:count(s)>0,paid:count(s)>0,store:false,cash:false,hidden:false};
 if(!Number.isFinite(s.bill)){s.bill=0;s.receipt=null}
 function save(){try{localStorage.setItem(SAVE,JSON.stringify(s))}catch{}}
 function ping(freq=500){if(!s.sound)return;try{audio??=new (window.AudioContext||window.webkitAudioContext)();audio.resume().catch(()=>{});let o=audio.createOscillator(),v=audio.createGain(),t=audio.currentTime;o.type='sine';o.frequency.setValueAtTime(freq,t);o.frequency.exponentialRampToValueAtTime(freq*1.35,t+.12);v.gain.setValueAtTime(.055,t);v.gain.exponentialRampToValueAtTime(.001,t+.22);o.connect(v);v.connect(audio.destination);o.start();o.stop(t+.23)}catch{}}
@@ -140,7 +199,7 @@ function go(x,y,room=false){
 }
 function advance(){const n=route.shift();if(n){hero.tx=n.x;hero.ty=n.y;hero.walk=true}else hero.walk=false}
 function arrived(i){const r=spots[i];return Math.hypot(hero.x-r.x,hero.y-r.y)<.22}
-function select(i){sel=i;if(zoomed)resetCamera();const r=ROOM[i];go(r.x,r.y,true);ui();ping(340)}
+function select(i){sel=i;s.learn.moved=true;if(activeScreen!=='office')setScreen('office',false);if(zoomed)resetCamera();const r=ROOM[i];go(r.x,r.y,true);ui();ping(340)}
 const nav=$('rooms');ROOM.forEach((r,i)=>{const a=document.createElement('button');a.type='button';a.className='navbtn';a.textContent=r.tag;a.addEventListener('click',()=>select(i));nav.append(a)});
 function burst(text,i){
  const r=ROOM[i];pop.push({x:r.x,y:r.y,text,t:performance.now()});
@@ -149,7 +208,7 @@ function burst(text,i){
 function perform(a){
  const r=ROOM[sel]; if(a!=='fine'&&!arrived(sel)){go(r.x,r.y,true);flash('Дима идёт к столу. Нажми ещё раз, когда он подойдёт.');return}
  const out=act(s,a,sel);if(!out)return;
- if(a==='bonus'){log(r.quote);burst('ПРЕМИЯ 4 000 ₽',sel);flash('Отдел «'+r.tag+'» теперь приносит доход.');ping(620)}
+ if(a==='bonus'){s.learn.paid=true;log(r.quote);burst('ПРЕМИЯ 4 000 ₽',sel);flash('Отдел «'+r.tag+'» теперь приносит доход.');ping(620)}
  if(a==='upgrade'){log(r.name+': «Апгрейд принят. Будем выдавать больше».');burst('УРОВЕНЬ '+s.rooms[sel].level,sel);ping(520)}
  if(a==='job'){log(r.name+': «Срочный заказ закрыт: +'+rub(out)+'».');burst('+'+rub(out),sel);ping(465)}
  if(a==='fine'){log('Нина: «4 000 ₽ отправлены курьеру на ремонт. Долг закрыт».');flash('Штраф погашен.');ping(580)}
@@ -159,15 +218,48 @@ function perform(a){
 function incidentPick(k){
  const e=eventsFor(s), item=INCIDENTS[e.id], o=eventChoice(s,k); if(!o)return;
  const extra=o[4]?'Доход повышен на '+o[4]+' с.':o[2]>0?'Касса: +'+rub(o[2])+'.':'Касса: −'+rub(-o[2])+'.';
- log(item.title+': '+o[0]+'. '+extra);flash(extra);burst(o[4]?'ДОХОД УВЕЛИЧЕН':'+'+rub(o[2]),item.i);ping(700);save();ui()
+ log(item.title+': '+o[0]+'. '+extra);setScreen('office',false);flash(extra);burst(o[4]?'ДОХОД УВЕЛИЧЕН':'+'+rub(o[2]),item.i);ping(700);save();ui()
 }
-$('hideIncident').onclick=()=>{eventHidden=true;ui();$('onmap').focus()};
-$('onmap').onclick=()=>{eventHidden=!eventHidden;ui()};
+const screenNames={office:['tabOffice','officeScreen'],shop:['tabShop','shopScreen'],ledger:['tabLedger','ledgerScreen'],help:['tabHelp','helpScreen'],event:['tabEvent','eventScreen']};
+function setScreen(key,draw=true){
+ activeScreen=key;for(const [k,[tab,view]] of Object.entries(screenNames)){const on=k===key;$(view).hidden=!on;$(tab).classList.toggle('active',on);$(tab).setAttribute('aria-pressed',String(on))}
+ if(key==='shop')s.learn.store=true;if(key==='ledger')s.learn.cash=true;if(draw){save();ui()}
+}
+for(const [key,[tab]] of Object.entries(screenNames))$(tab).onclick=()=>setScreen(key);
+$('hideIncident').onclick=()=>setScreen('office');
+$('onmap').onclick=()=>{if(INCIDENTS[eventsFor(s).id])setScreen(activeScreen==='event'?'office':'event')};
 $('incidentA').onclick=()=>incidentPick(0);$('incidentB').onclick=()=>incidentPick(1);
+$('dismissTutor').onclick=()=>{s.learn.hidden=true;save();ui()};
+$('restartTutor').onclick=()=>{s.learn={moved:count(s)>0,paid:count(s)>0,store:false,cash:false,hidden:false};setScreen('office')};
+const storeCards=new Map();
+for(const p of SHOP){
+ const card=document.createElement('div');card.className='store-card';
+ const title=document.createElement('b'),info=document.createElement('small'),btn=document.createElement('button');btn.className='shopbtn';btn.type='button';
+ title.textContent=p.title;info.textContent=p.desc;card.append(title,info,btn);$('store').append(card);storeCards.set(p.key,btn);
+ btn.onclick=()=>{if(!buy(s,p.key))return;log('Куплено: '+p.title+'. '+p.desc);flash('Куплено: '+p.title);ping(605);save();ui()};
+}
+let ledgerKey='';
+function menuUI(){
+ const n=count(s);for(const p of SHOP){const btn=storeCards.get(p.key);btn.disabled=owned(s,p.key)||n<p.n||s.cash<p.cost;btn.textContent=owned(s,p.key)?'Куплено':n<p.n?'Нужно отделов: '+p.n:rub(p.cost)}
+ if(activeScreen==='ledger'){const latest=(s.ledger||[]).slice(0,3),key=JSON.stringify(latest);
+  if(key!==ledgerKey){ledgerKey=key;const el=$('ledgers');el.replaceChildren();if(!latest.length){const d=document.createElement('div');d.textContent='Пока операций нет. Стартовый бюджет: 4 600 ₽.';el.append(d)}
+   for(const v of latest){const a=document.createElement('div'),b=document.createElement('b'),c=document.createElement('small');a.dataset.positive=String(v.delta>=0);b.textContent=(v.delta>=0?'+':'−')+cents(Math.abs(v.delta));c.textContent=v.label;a.append(b,c);el.append(a)}
+  }
+ }
+ const l=s.learn;let msg='',where='',step=0;
+ if(!l.moved&&!n){step=1;msg='Выбери отдел на карте или кнопкой внизу.';where='tabOffice'}
+ else if(!n){step=2;msg=s.cash<BONUS?'Кассы не хватает: подойди к коллеге и возьми заказ.':!arrived(sel)?'Дима идёт к столу. По прибытии выдай первую премию.':'Выдай 4 000 ₽: отдел начнёт перечислять выручку.';where=s.cash<BONUS?'job':'bonus'}
+ else if(!l.store){step=3;msg='Отдел платит каждые 10 секунд. Посмотри общие улучшения в магазине.';where='tabShop'}
+ else if(!l.cash){step=4;msg='Открой «Кассу»: там видно, откуда пришли и куда ушли деньги.';where='tabLedger'}
+ const visible=!!msg&&!l.hidden;$('tutorial').hidden=!visible;
+ if(msg&&$('tutorialText').textContent!==msg){$('tutorialText').textContent=msg;$('tutorialStep').textContent=step+' / 4'}
+ for(const id of ['tabOffice','tabShop','tabLedger','bonus','job'])$(id).classList.toggle('guided-btn',visible&&id===where);
+}
 function incidentUI(){
- const e=eventsFor(s),item=INCIDENTS[e.id],show=!!item&&!eventHidden;
- $('officePanel').classList.toggle('event-open',show);$('incident').hidden=!show;
- $('onmap').classList.toggle('event',!!item);$('onmap').setAttribute('aria-pressed',String(show));$('onmap').disabled=!item;
+ const e=eventsFor(s),item=INCIDENTS[e.id],show=!!item;
+ $('incident').hidden=!show;$('eventEmpty').hidden=show;$('tabEvent').hidden=!show;
+ if(!show&&activeScreen==='event')setScreen('office',false);
+ $('onmap').classList.toggle('event',show);$('onmap').setAttribute('aria-pressed',String(activeScreen==='event'));$('onmap').disabled=!show;
  const phase=patrolPhase(s),med=$('patrolMark');med.hidden=phase===null;
  if(phase!==null)med.textContent=phase<0?'КОНТРОЛЬ 90% · '+Math.ceil(-phase)+' с':'КОНТРОЛЬ · −'+cents(patrolFor(s).last?.amount||0);
  const buff=e.age<e.boost;
@@ -179,18 +271,18 @@ function incidentUI(){
 }
 function ui(){
  const n=count(s),r=ROOM[sel],q=s.rooms[sel],nprice=price(q.level),left=Math.ceil((q.ready-Date.now())/1000),at=arrived(sel);
- incidentUI();$('cash').textContent=rub(s.cash);$('income').textContent=rub(rate(s)*60);
+ incidentUI();menuUI();$('cash').textContent=rub(s.cash);$('income').textContent=rub(rate(s)*60);
  const dep=$('deposit');dep.textContent=n?'Выплата через '+Math.max(1,Math.ceil(PAY_PERIOD-(s.bill||0)))+' с':'До премии: только заказы';dep.title=s.receipt?'Последняя выплата: '+s.receipt.sources.map(v=>ROOM[v.i].tag+' +'+rub(v.amount)).join(' · '):'Пассивный доход включается после первой премии.';$('debt').textContent=s.debt?rub(s.debt):'Погашен';$('count').textContent=n+' / '+ROOM.length;$('bar').style.width=((n+Number(!s.debt))/7*100)+'%';
  $('chapter').textContent=s.won?'ЭПИЛОГ · СВОБОДНЫЙ РЕЖИМ':n===0?'ГЛАВА 1 · ПОСЛЕ ПАДЕНИЯ':n<4?'ГЛАВА 2 · ЧЕТЫРЕ ТЫСЯЧИ ПРИЧИН':'ГЛАВА 3 · ЗАКРЫТИЕ КВАРТАЛА';
  $('objective').textContent=s.won?'Квартал закрыт':n===0?'Премируй первого коллегу':n<6?'Премируй все шесть отделов':'Осталось погасить штраф';
  $('goalnote').textContent=s.won?'Продолжай улучшать офис и наращивать доход.':n===0?'Подойди к коллеге и выдай 4 000 ₽. Отдел будет платить каждые 10 секунд.':n<6?'Отделы платят каждые 10 секунд, пока открыт офис. Заказы ускоряют прогресс.':'Отдай 4 000 ₽ на ремонт самоката, чтобы завершить историю.';
  [...nav.children].forEach((el,i)=>{el.classList.toggle('active',i===sel);el.classList.toggle('paid',s.rooms[i].level>0);el.setAttribute('aria-pressed',String(i===sel))});
  $('portrait').textContent=r.ini;$('portrait').style.background=r.c;$('person').textContent=r.name;$('role').textContent=r.role;$('reason').textContent=r.why;
- $('roomstat').textContent=q.level?'Уровень '+q.level+' · +'+rub(roomRate(sel,q.level)*60)+'/мин':'Ожидает премию · затем +'+rub(r.rate*60)+'/мин';
+ $('roomstat').textContent=q.level?'Уровень '+q.level+' · +'+rub(roomRate(sel,q.level)*60*(owned(s,'coffee')?1.15:1))+'/мин':'Ожидает премию · затем +'+rub(roomRate(sel,1)*60*(owned(s,'coffee')?1.15:1))+'/мин';
  $('bonus').textContent=q.level?'Премия выдана':'Выдать премию · 4 000 ₽';$('bonus').disabled=!!q.level||s.cash<BONUS;
  $('job').textContent=left>0?'Заказ · '+left+' с':r.task;$('job').disabled=left>0;
  $('upgrade').textContent=q.level>=MAX_LEVEL?'Макс. уровень':q.level?'Апгрейд · '+rub(nprice):'Апгрейд закрыт';$('upgrade').disabled=!q.level||q.level>=MAX_LEVEL||s.cash<nprice;
- $('guidance').textContent=!at?'Дима должен подойти к выбранному столу.':'Заказ: +'+rub(q.level?r.reward+210*(q.level-1):Math.floor(r.reward*.61))+' · перезарядка 12 с.';
+ $('guidance').textContent=!at?'Дима должен подойти к выбранному столу.':'Заказ: +'+rub(jobReward(s,sel))+' · перезарядка '+(jobCooldown(s)/1000)+' с.';
  $('payfine').disabled=!s.debt||s.cash<s.debt;$('payfine').textContent=s.debt?'Погасить штраф · 4 000 ₽':'Штраф погашен';$('log').textContent=message;
 }
 $('bonus').onclick=()=>perform('bonus');$('upgrade').onclick=()=>perform('upgrade');$('job').onclick=()=>perform('job');$('payfine').onclick=()=>perform('fine');
@@ -198,7 +290,7 @@ const setSound=()=>{$('sound').textContent='Звук: '+(s.sound?'вкл.':'вы
 $('sound').onclick=()=>{s.sound=!s.sound;setSound();ping();save()};setSound();
 function showEnd(){$('endstats').textContent='6 премий · 24 000 ₽ команде · 4 000 ₽ за самокат. Заработано за смену: '+rub(s.total)+'.';$('ending').hidden=false;$('sandbox').focus();ping(760)}
 $('sandbox').onclick=()=>{$('ending').hidden=true;cvs.focus()};
-$('reset').onclick=()=>{if(!confirm('Стереть прогресс этого прохождения и начать заново?'))return;s=fresh();hero.x=hero.tx=7;hero.y=hero.ty=5.63;hero.walk=false;hero.speed=hero.stride=hero.gait=hero.face=hero.heading=0;hero.keys.clear();route=[];dots=[];pop=[];sel=0;clock=Date.now();setSound();log('Нина: «Начинаем с чистого листа».');save();ui();openIntro()};
+$('reset').onclick=()=>{if(!confirm('Стереть прогресс этого прохождения и начать заново?'))return;s=fresh();hero.x=hero.tx=7;hero.y=hero.ty=5.63;hero.walk=false;hero.speed=hero.stride=hero.gait=hero.face=hero.heading=0;hero.keys.clear();route=[];dots=[];pop=[];sel=0;clock=Date.now();setSound();setScreen('office',false);log('Нина: «Начинаем с чистого листа».');save();ui();openIntro()};
 const TILE_X=32.4,TILE_Y=16.2;
 let VIEW=1000,TX=TILE_X,TY=TILE_Y,OX=420,OY=104,zoomed=false,panX=0,panY=0;
 let CAM={scale:1,x:0,y:0};
@@ -376,20 +468,23 @@ function sedan(x,y,heading,col,special=false,blink=false){
  if(special){box(x+.55,y+.18,.26,.23,z+16,z+21,blink?'#ffba61':'#a66b68');if(blink)ellipse(g,...P(x+.69,y+.30,z+22),12,5,'#ffd27d65');line(g,P(x+.18,y+d+.014,z+6),P(x+1.35,y+d+.014,z+6),'#9d674c',2)}
 }
 function drawTraffic(t){
- const ts=t/1000,phase=patrolPhase(s),limit=phase===null?null:phase;
- for(let k=0;k<4;k++){
-  const x=-6+((ts*(2.5+(k%2)*.21)+k*9.24)%36);
-  // Leave the curb lane open during the scripted visit, other lanes still run.
-  if(limit===null||x<6||x>16.3)sedan(x,12.93,{axis:'x',sign:1},carColor[k]);
- }
- for(let k=0;k<3;k++)sedan(28-((ts*2.84+k*12)%39),14.72,{axis:'x',sign:-1},carColor[k+2]);
- for(let k=0;k<2;k++)sedan(18.86,-8+((ts*2.43+k*13)%31),{axis:'y',sign:1},carColor[k+3]);
+ const phase=patrolPhase(s),limit=phase===null?null:phase;
+ const sorted=trafficCars(streetTraffic).sort((a,b)=>a.x+a.y-b.x-b.y);
+ for(const c of sorted)sedan(c.x,c.y,c,carColor[c.tint]);
+ // The inspector uses the curb-only bay and turns back before the intersection.
  if(limit!==null){
   const smooth=j=>{j=Math.max(0,Math.min(1,j));return j*j*(3-2*j)};
-  const x=limit<0?-5+17.9*smooth((limit+7)/7):12.9+15.2*smooth((limit-2.6)/4.4);
-  const y=limit<0?12.96-.61*smooth((limit+3.1)/3.1):12.35+.60*smooth((limit-2.6)/2.0);
-  sedan(x,y,{axis:'x',sign:1},'#e1b481',true,Math.floor(t/210)%2===0);
+  const x=limit<0?-5+17.9*smooth((limit+7)/7):12.9-20*smooth((limit-2.6)/4.4);
+  const y=12.30;
+  sedan(x,y,{axis:'x',sign:limit<2.8?1:-1},'#e1b481',true,Math.floor(t/210)%2===0);
   if(limit>-2.4&&limit<4.2){const [tx,ty]=P(x+.76,y+.31,zForNotice(limit));rr(g,tx-55,ty-10,110,18,4,'#452e42','#edb276');text(g,tx,ty+2,limit<0?'КОНТРОЛЬ 90%':'ШТРАФ СПИСАН','#ffe1a4','850 11px system-ui')}
+ }
+ for(const [x,y,group] of [[16.83,12.24,0],[22.08,15.95,0],[18.11,11.38,1],[21.5,16.57,1]]){
+  const foot=P(x,y,-14),head=P(x,y,15),active=streetTraffic.phase===group;
+  line(g,foot,head,'#a2a3b6',2);
+  rr(g,head[0]-5,head[1]-7,10,16,2,'#262539','#676376');
+  const current=active?(streetTraffic.amber?1:2):0;
+  ['#ff777a','#ffcb71','#83f4b4'].forEach((col,i)=>{if(i===current)ellipse(g,head[0],head[1]-3+i*5,6,3.8,col+'3f');ellipse(g,head[0],head[1]-3+i*5,2.4,1.8,i===current?col:'#4a4659')});
  }
 }
 const zForNotice=()=>29;
@@ -614,7 +709,7 @@ function cin(t){
 }
 function animation(t){
  nowVisual=t;const dt=Math.min(.09,Math.max(0,(t-last)/1000));last=t;
- if(!filmOpen&&$('ending').hidden)moveHero(dt);
+ if(!filmOpen){if(!document.hidden)trafficStep(streetTraffic,dt);if($('ending').hidden)moveHero(dt);}
  if(!filmOpen&&s.seen&&!document.hidden&&$('ending').hidden){
   const n=Date.now();clock=n;s.stamped=n;
   const receipt=tick(s,dt);
@@ -624,7 +719,7 @@ function animation(t){
    const charged=patrolStep(s,dt);
    if(charged){const fee=cents(charged.amount);log('Штрафная машина: −'+fee+' (90% от '+cents(charged.before)+').');flash('Контроль снял '+fee+' · 90% кассы');ping(180);save();ui()}
   }
-  if($('ending').hidden&&count(s)){const r=eventStep(s,dt);if(r?.incident){eventHidden=false;log('Срочно, '+ROOM[r.incident.i].tag+': '+r.incident.title+'!');flash(r.incident.title+' · решение справа');ping(385);ui();}else if(r?.miss){log(r.miss);ui();save();}}
+  if($('ending').hidden&&count(s)){const r=eventStep(s,dt);if(r?.incident){log('Срочно, '+ROOM[r.incident.i].tag+': '+r.incident.title+'!');flash(r.incident.title+' · кнопка «Событие»');ping(385);ui();}else if(r?.miss){log(r.miss);ui();save();}}
   if(n-saveAt>4000){saveAt=n;save()}
  }else if(!s.seen){clock=Date.now()}
  if(t-redraw>=16.2){if(filmOpen)cin(t);else board(t);redraw=t}
