@@ -140,7 +140,7 @@ function go(x,y,room=false){
 }
 function advance(){const n=route.shift();if(n){hero.tx=n.x;hero.ty=n.y;hero.walk=true}else hero.walk=false}
 function arrived(i){const r=spots[i];return Math.hypot(hero.x-r.x,hero.y-r.y)<.22}
-function select(i){sel=i;const r=ROOM[i];go(r.x,r.y,true);ui();ping(340)}
+function select(i){sel=i;if(zoomed)resetCamera();const r=ROOM[i];go(r.x,r.y,true);ui();ping(340)}
 const nav=$('rooms');ROOM.forEach((r,i)=>{const a=document.createElement('button');a.type='button';a.className='navbtn';a.textContent=r.tag;a.addEventListener('click',()=>select(i));nav.append(a)});
 function burst(text,i){
  const r=ROOM[i];pop.push({x:r.x,y:r.y,text,t:performance.now()});
@@ -199,8 +199,20 @@ $('sound').onclick=()=>{s.sound=!s.sound;setSound();ping();save()};setSound();
 function showEnd(){$('endstats').textContent='6 премий · 24 000 ₽ команде · 4 000 ₽ за самокат. Заработано за смену: '+rub(s.total)+'.';$('ending').hidden=false;$('sandbox').focus();ping(760)}
 $('sandbox').onclick=()=>{$('ending').hidden=true;cvs.focus()};
 $('reset').onclick=()=>{if(!confirm('Стереть прогресс этого прохождения и начать заново?'))return;s=fresh();hero.x=hero.tx=7;hero.y=hero.ty=5.63;hero.walk=false;hero.speed=hero.stride=hero.gait=hero.face=hero.heading=0;hero.keys.clear();route=[];dots=[];pop=[];sel=0;clock=Date.now();setSound();log('Нина: «Начинаем с чистого листа».');save();ui();openIntro()};
-let VIEW=1000, TX=34, TY=14.25, OX=415, OY=115;
+const TILE_X=32.4,TILE_Y=16.2;
+let VIEW=1000,TX=TILE_X,TY=TILE_Y,OX=420,OY=104,zoomed=false,panX=0,panY=0;
+let CAM={scale:1,x:0,y:0};
 const P=(x,y,z=0)=>[OX+(x-y)*TX,OY+(x+y)*TY-z];
+function cameraFor(width,near=false,focus=[width*.5,303],dx=0,dy=0){
+ const fit=Math.min(1.025,width/932);
+ const scale=near?Math.min(1.46,fit*1.40):fit;
+ const ax=near?focus[0]:width*.5,ay=near?focus[1]:312;
+ return {scale,x:width*.5-ax*scale+dx,y:312-ay*scale+dy};
+}
+function refreshCamera(){
+ const r=ROOM[sel];CAM=cameraFor(VIEW,zoomed,P(r.x,r.y,20),panX,panY);buildBg();if(!filmOpen)board(performance.now());
+}
+function resetCamera(){panX=panY=0;refreshCamera()}
 function poly(c,arr,color,stroke='',lw=1){
  c.beginPath();arr.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y));c.closePath();if(color){c.fillStyle=color;c.fill()}if(stroke){c.lineWidth=lw;c.strokeStyle=stroke;c.stroke()}
 }
@@ -382,20 +394,21 @@ function drawTraffic(t){
 }
 const zForNotice=()=>29;
 function buildBg(){
+ bg.setTransform(1,0,0,1,0,0);
  const grad=bg.createLinearGradient(0,0,VIEW,630);grad.addColorStop(0,'#252740');grad.addColorStop(.52,'#1a263e');grad.addColorStop(1,'#141a32');bg.fillStyle=grad;bg.fillRect(0,0,VIEW,630);
- streetArt(bg);
- text(bg,24,24,'ВАСДИНСК  /  ВЕЧЕРНЯЯ СМЕНА','#acbad4','800 11px system-ui','left');
+ bg.setTransform(CAM.scale,0,0,CAM.scale,CAM.x,CAM.y);streetArt(bg);
+ bg.setTransform(1,0,0,1,0,0);text(bg,24,24,'ВАСДИНСК  /  ВЕЧЕРНЯЯ СМЕНА','#acbad4','800 11px system-ui','left');
 }
 function resizeOffice(){
- const v=cvs.getBoundingClientRect();
- const nw=Math.max(505,Math.min(2400,Math.round(v.width/Math.max(1,v.height)*630)));
+ const v=cvs.getBoundingClientRect();if(v.width<2||v.height<2)return;
+ const nw=Math.round(v.width/v.height*630);
  if(nw===VIEW&&city.ready)return;
  VIEW=nw;cvs.width=nw;city.width=nw;city.ready=true;
- TX=Math.max(17,VIEW*.855/27.35);TY=14.6;OX=VIEW/2-2.48*TX;OY=110;
- buildBg();if(!filmOpen)board(performance.now())
+ OX=VIEW/2-2.48*TX;
+ resetCamera()
 }
 function board(t){
- g.drawImage(city,0,0);drawTraffic(t);targets=[];collection=[];
+ g.setTransform(1,0,0,1,0,0);g.drawImage(city,0,0);g.setTransform(CAM.scale,0,0,CAM.scale,CAM.x,CAM.y);drawTraffic(t);targets=[];collection=[];
  const base=quad(-.1,-.08,16.3,11.4,-12);poly(g,base,'#151931');box(-.1,-.08,16.3,11.4,-12,0,'#746780','#373552','#514764');
  for(let y=0;y<11;y++)for(let x=0;x<16;x++){
   const i=(x<5?0:x<10?1:2)+(y>5?3:0);
@@ -458,9 +471,22 @@ function board(t){
  for(const f of pop){const d=(t-f.t)/1200,[x,y]=P(f.x,f.y,84);g.globalAlpha=Math.min(1,Math.max(0,(1-d)*2));text(g,x,y-d*38,f.text,'#ffe493','900 17px system-ui');g.globalAlpha=1}
  dots=dots.filter(f=>t-f.t<620);pop=pop.filter(f=>t-f.t<1200);
 }
+let cameraDrag=null;
+cvs.addEventListener('pointerdown',e=>{if(zoomed&&e.isPrimary){cameraDrag={id:e.pointerId,x:e.clientX,y:e.clientY,px:panX,py:panY,moved:false};cvs.setPointerCapture(e.pointerId)}});
+cvs.addEventListener('pointermove',e=>{
+ const d=cameraDrag;if(!d||d.id!==e.pointerId)return;const q=cvs.getBoundingClientRect(),dx=e.clientX-d.x,dy=e.clientY-d.y;
+ if(Math.hypot(dx,dy)>6||d.moved){d.moved=true;panX=Math.max(-340,Math.min(340,d.px+dx*VIEW/q.width));panY=Math.max(-250,Math.min(250,d.py+dy*630/q.height));refreshCamera()}
+});
+cvs.addEventListener('pointercancel',()=>cameraDrag=null);
+$('cameraZoom').onclick=()=>{
+ zoomed=!zoomed;$('cameraZoom').setAttribute('aria-pressed',String(zoomed));$('cameraZoom').textContent=zoomed?'Обзор':'Ближе';
+ cvs.classList.toggle('zoom-map',zoomed);resetCamera()
+};
 cvs.addEventListener('pointerup',e=>{
- const q=cvs.getBoundingClientRect(),x=(e.clientX-q.left)*VIEW/q.width,y=(e.clientY-q.top)*630/q.height;
- if(x<0||x>VIEW||y<0||y>630)return;
+ const dragged=cameraDrag?.moved;cameraDrag=null;if(dragged)return;
+ const q=cvs.getBoundingClientRect(),vx=(e.clientX-q.left)*VIEW/q.width,vy=(e.clientY-q.top)*630/q.height;
+ if(vx<0||vx>VIEW||vy<0||vy>630)return;
+ const x=(vx-CAM.x)/CAM.scale,y=(vy-CAM.y)/CAM.scale;
  for(const p of [...targets].reverse()){if(Math.abs(x-p.x)<48&&y>p.y-14&&y<p.y+67){select(p.i);return}}
  const a=(x-OX)/TX,b=(y-OY)/TY,tx=(a+b)/2,ty=(b-a)/2;
  if(tx>=.2&&tx<=15.8&&ty>=.25&&ty<=10.8)go(tx,ty)
