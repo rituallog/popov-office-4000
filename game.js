@@ -182,7 +182,7 @@ if(typeof document!=='undefined')(()=>{
 const $=id=>document.getElementById(id), cvs=$('office'), g=cvs.getContext('2d'),fc=$('film'),fg=fc.getContext('2d');
 const streetTraffic=newTraffic();for(let i=0;i<130;i++)trafficStep(streetTraffic,.055);
 const num=new Intl.NumberFormat('ru-RU'),rub=n=>num.format(Math.floor(n))+' ₽',cents=n=>new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(n)+' ₽';
-let s=fresh(), activeScreen='office', sel=0, hint='', toastUntil=0, cur=0, sceneStart=0, filmOpen=false, audio, redraw=0, message='Нина: «4 000 ₽ за самокат. А если за ту же сумму запустить отдел?»', clock=Date.now(), saveAt=0, last=performance.now(), nowVisual=last, targets=[], dots=[], pop=[], ended=false;
+let s=fresh(), activeScreen='office', questFlashUntil=0, sel=0, hint='', toastUntil=0, cur=0, sceneStart=0, filmOpen=false, audio, redraw=0, message='Нина: «4 000 ₽ за самокат. А если за ту же сумму запустить отдел?»', clock=Date.now(), saveAt=0, last=performance.now(), nowVisual=last, targets=[], dots=[], pop=[], ended=false;
 try{const p=JSON.parse(localStorage.getItem(SAVE));if(p&&Array.isArray(p.rooms)&&p.rooms.length===6&&Number.isFinite(p.cash)&&p.cash>=0)s=p}catch{}
 s.stamped=clock;
 s.learn??={moved:count(s)>0,paid:count(s)>0,store:false,cash:false,hidden:false};
@@ -212,7 +212,7 @@ function perform(a){
  if(a==='upgrade'){log(r.name+': «Апгрейд принят. Будем выдавать больше».');burst('УРОВЕНЬ '+s.rooms[sel].level,sel);ping(520)}
  if(a==='job'){log(r.name+': «Срочный заказ закрыт: +'+rub(out)+'».');burst('+'+rub(out),sel);ping(465)}
  if(a==='fine'){log('Нина: «4 000 ₽ отправлены курьеру на ремонт. Долг закрыт».');flash('Штраф погашен.');ping(580)}
- if(count(s)===ROOM.length&&!s.debt&&!s.won){s.won=true;showEnd()}
+ if(count(s)===ROOM.length&&!s.debt&&!s.won){s.won=true;$('tutorial').hidden=true;showEnd()}
  save();ui()
 }
 function incidentPick(k){
@@ -227,6 +227,7 @@ function setScreen(key,draw=true){
 }
 for(const [key,[tab]] of Object.entries(screenNames))$(tab).onclick=()=>setScreen(key);
 $('hideIncident').onclick=()=>setScreen('office');
+$('questPing').onclick=()=>{questFlashUntil=0;setScreen('event')};
 $('onmap').onclick=()=>{if(INCIDENTS[eventsFor(s).id])setScreen(activeScreen==='event'?'office':'event')};
 $('incidentA').onclick=()=>incidentPick(0);$('incidentB').onclick=()=>incidentPick(1);
 $('dismissTutor').onclick=()=>{s.learn.hidden=true;save();ui()};
@@ -246,17 +247,39 @@ function menuUI(){
    for(const v of latest){const a=document.createElement('div'),b=document.createElement('b'),c=document.createElement('small');a.dataset.positive=String(v.delta>=0);b.textContent=(v.delta>=0?'+':'−')+cents(Math.abs(v.delta));c.textContent=v.label;a.append(b,c);el.append(a)}
   }
  }
- const l=s.learn;let msg='',where='',step=0;
- if(!l.moved&&!n){step=1;msg='Выбери отдел на карте или кнопкой внизу.';where='tabOffice'}
- else if(!n){step=2;msg=s.cash<BONUS?'Кассы не хватает: подойди к коллеге и возьми заказ.':!arrived(sel)?'Дима идёт к столу. По прибытии выдай первую премию.':'Выдай 4 000 ₽: отдел начнёт перечислять выручку.';where=s.cash<BONUS?'job':'bonus'}
- else if(!l.store){step=3;msg='Отдел платит каждые 10 секунд. Посмотри общие улучшения в магазине.';where='tabShop'}
- else if(!l.cash){step=4;msg='Открой «Кассу»: там видно, откуда пришли и куда ушли деньги.';where='tabLedger'}
- const visible=!!msg&&!l.hidden;$('tutorial').hidden=!visible;
- if(msg&&$('tutorialText').textContent!==msg){$('tutorialText').textContent=msg;$('tutorialStep').textContent=step+' / 4'}
- for(const id of ['tabOffice','tabShop','tabLedger','bonus','job'])$(id).classList.toggle('guided-btn',visible&&id===where);
+ const l=s.learn;let msg='',where='',step=0,title='';
+ if(!l.moved&&!n){step=1;title='Выбери отдел';msg=activeScreen==='office'?'Нажми цветную кнопку отдела. Дима сам подойдёт к коллеге.':'Вернись в «Отделы», чтобы отправить Диму к столу.';where=activeScreen==='office'?'rooms':'tabOffice'}
+ else if(!n){step=2;title='Первая премия';msg=s.cash<BONUS?'Сначала заработай недостающие деньги на заказе. Подойди к коллеге, затем нажми зелёную кнопку.':!arrived(sel)?'Дима ещё идёт к столу. Когда он подойдёт, подсветится кнопка премии.':'Нажми «Выдать премию». Потратишь 4 000 ₽, а отдел начнёт приносить выручку.';where=activeScreen!=='office'?'tabOffice':s.cash<BONUS?'job':!arrived(sel)?'rooms':'bonus'}
+ else if(!l.store){step=3;title='Ускорь офис';msg='Выручка уже идёт каждые 10 секунд. Открой магазин и посмотри, что даёт каждое улучшение.';where='tabShop'}
+ else if(!l.cash){step=4;title='Проверь кассу';msg='Открой «Кассу». Здесь видны заказы, выручка и штрафы. Дальше ты управляешь офисом сам.';where='tabLedger'}
+ const visible=!!msg&&!l.hidden&&!filmOpen&&$('ending').hidden;
+ renderCoach(visible,step,title,msg,where);
+}
+let coachLast='';
+function renderCoach(visible,step,title,msg,where){
+ const layer=$('tutorial');layer.hidden=!visible;
+ for(const id of ['rooms','tabOffice','tabShop','tabLedger','bonus','job'])$(id).classList.toggle('guided-btn',visible&&id===where);
+ if(!visible){coachLast='';return}
+ const anchor=$(where),ring=$('coachRing'),card=$('coachCard');
+ const b=anchor.getBoundingClientRect();if(!b.width||!b.height){layer.hidden=true;return}
+ const key=[step,msg].join('|');if(coachLast!==key){
+  $('tourTitle').textContent=title;$('tutorialText').textContent=msg;$('tutorialStep').textContent=step+' / 4';
+  [...card.querySelectorAll('.coach-pips i')].forEach((n,j)=>n.classList.toggle('done',j<step));
+  coachLast=key
+ }
+ const x=b.left-4,y=b.top-4,w=b.width+8,h=b.height+8;
+ ring.style.transform='translate('+x+'px,'+y+'px)';ring.style.width=w+'px';ring.style.height=h+'px';
+ const cw=card.offsetWidth,ch=card.offsetHeight,vw=document.documentElement.clientWidth,vh=window.innerHeight;
+ const cx=Math.max(9,Math.min(vw-cw-9,b.left+b.width*.5-cw*.5)),below=y-ch-12<7;
+ const cy=Math.max(8,Math.min(vh-ch-7,below?y+h+11:y-ch-12));
+ const notch=Math.max(14,Math.min(cw-18,b.left+b.width*.5-cx-4));
+ card.classList.toggle('below',below);card.style.setProperty('--notch',notch+'px');card.style.transform='translate('+cx+'px,'+cy+'px)';
 }
 function incidentUI(){
  const e=eventsFor(s),item=INCIDENTS[e.id],show=!!item;
+ $('tabEvent').parentElement.classList.toggle('event-live',show);
+ $('questPing').hidden=!show||filmOpen||activeScreen==='event'||performance.now()>questFlashUntil;
+ if(show){$('questTitle').textContent=item.title;$('questTime').textContent='Решить за '+Math.max(0,Math.ceil(e.due-e.age))+' с'}
  $('incident').hidden=!show;$('eventEmpty').hidden=show;$('tabEvent').hidden=!show;
  if(!show&&activeScreen==='event')setScreen('office',false);
  $('onmap').classList.toggle('event',show);$('onmap').setAttribute('aria-pressed',String(activeScreen==='event'));$('onmap').disabled=!show;
@@ -273,6 +296,7 @@ function ui(){
  const n=count(s),r=ROOM[sel],q=s.rooms[sel],nprice=price(q.level),left=Math.ceil((q.ready-Date.now())/1000),at=arrived(sel);
  incidentUI();menuUI();$('cash').textContent=rub(s.cash);$('income').textContent=rub(rate(s)*60);
  const dep=$('deposit');dep.textContent=n?'Выплата через '+Math.max(1,Math.ceil(PAY_PERIOD-(s.bill||0)))+' с':'До премии: только заказы';dep.title=s.receipt?'Последняя выплата: '+s.receipt.sources.map(v=>ROOM[v.i].tag+' +'+rub(v.amount)).join(' · '):'Пассивный доход включается после первой премии.';$('debt').textContent=s.debt?rub(s.debt):'Погашен';$('count').textContent=n+' / '+ROOM.length;$('bar').style.width=((n+Number(!s.debt))/7*100)+'%';
+ $('missionTitle').textContent=s.won?'Свободная смена':n===0?'Запусти первый отдел':n<6?'Премируй отделы · '+n+' / 6':'Закрой сюжетный штраф';$('missionMeter').style.width=((n+Number(!s.debt))/7*100)+'%';
  $('chapter').textContent=s.won?'ЭПИЛОГ · СВОБОДНЫЙ РЕЖИМ':n===0?'ГЛАВА 1 · ПОСЛЕ ПАДЕНИЯ':n<4?'ГЛАВА 2 · ЧЕТЫРЕ ТЫСЯЧИ ПРИЧИН':'ГЛАВА 3 · ЗАКРЫТИЕ КВАРТАЛА';
  $('objective').textContent=s.won?'Квартал закрыт':n===0?'Премируй первого коллегу':n<6?'Премируй все шесть отделов':'Осталось погасить штраф';
  $('goalnote').textContent=s.won?'Продолжай улучшать офис и наращивать доход.':n===0?'Подойди к коллеге и выдай 4 000 ₽. Отдел будет платить каждые 10 секунд.':n<6?'Отделы платят каждые 10 секунд, пока открыт офис. Заказы ускоряют прогресс.':'Отдай 4 000 ₽ на ремонт самоката, чтобы завершить историю.';
@@ -492,7 +516,7 @@ function buildBg(){
  bg.setTransform(1,0,0,1,0,0);
  const grad=bg.createLinearGradient(0,0,VIEW,630);grad.addColorStop(0,'#252740');grad.addColorStop(.52,'#1a263e');grad.addColorStop(1,'#141a32');bg.fillStyle=grad;bg.fillRect(0,0,VIEW,630);
  bg.setTransform(CAM.scale,0,0,CAM.scale,CAM.x,CAM.y);streetArt(bg);
- bg.setTransform(1,0,0,1,0,0);text(bg,24,24,'ВАСДИНСК  /  ВЕЧЕРНЯЯ СМЕНА','#acbad4','800 11px system-ui','left');
+ bg.setTransform(1,0,0,1,0,0);text(bg,24,48,'ВАСДИНСК  /  ВЕЧЕРНЯЯ СМЕНА','#acbad4','800 11px system-ui','left');
 }
 function resizeOffice(){
  const v=cvs.getBoundingClientRect();if(v.width<2||v.height<2)return;
@@ -627,7 +651,7 @@ const story=[
  ['Четыре тысячи причин','Дима: «Если 4 000 ₽ хватает на ремонт, может, ими можно запустить целый отдел?» Нина выдаёт 4 600 ₽ из тестового бюджета. Условия: вернуть долг и премировать шесть коллег.']
 ];
 const DURATION=[4300,4900,5100,6700];
-function openIntro(){hero.keys.clear();filmOpen=true;cur=0;$('intro').hidden=false;frameIntro();$('skip').focus()}
+function openIntro(){hero.keys.clear();filmOpen=true;$('tutorial').hidden=true;$('questPing').hidden=true;cur=0;$('intro').hidden=false;frameIntro();$('skip').focus()}
 function frameIntro(){sceneStart=performance.now();cin.hit=false;$('sceneCounter').textContent='ПРОЛОГ · КАДР '+(cur+1)+' / 4';$('cinTitle').textContent=story[cur][0];$('dialog').textContent=story[cur][1];$('next').textContent=cur===3?'Войти в офис':'Следующая сцена'}
 function closeIntro(){filmOpen=false;$('intro').hidden=true;s.seen=true;s.stamped=Date.now();clock=s.stamped;save();ui();cvs.focus()}
 function next(){ping(410+cur*65);if(cur<3){cur++;frameIntro()}else closeIntro()}
@@ -719,7 +743,7 @@ function animation(t){
    const charged=patrolStep(s,dt);
    if(charged){const fee=cents(charged.amount);log('Штрафная машина: −'+fee+' (90% от '+cents(charged.before)+').');flash('Контроль снял '+fee+' · 90% кассы');ping(180);save();ui()}
   }
-  if($('ending').hidden&&count(s)){const r=eventStep(s,dt);if(r?.incident){log('Срочно, '+ROOM[r.incident.i].tag+': '+r.incident.title+'!');flash(r.incident.title+' · кнопка «Событие»');ping(385);ui();}else if(r?.miss){log(r.miss);ui();save();}}
+  if($('ending').hidden&&count(s)){const r=eventStep(s,dt);if(r?.incident){questFlashUntil=t+7500;log('Срочно, '+ROOM[r.incident.i].tag+': '+r.incident.title+'!');flash(r.incident.title+' · кнопка «Событие»');ping(385);ui();}else if(r?.miss){log(r.miss);ui();save();}}
   if(n-saveAt>4000){saveAt=n;save()}
  }else if(!s.seen){clock=Date.now()}
  if(t-redraw>=16.2){if(filmOpen)cin(t);else board(t);redraw=t}
